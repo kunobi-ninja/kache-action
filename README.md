@@ -196,6 +196,7 @@ keeping ordinary S3/v3 behavior. Trust-policy violations still fail closed.
 | `node-cache` | `false` | Reuse `cache-dir` as a trusted node-local store across ephemeral jobs. Requires a runner mount trust boundary and disables GitHub Actions cache persistence. |
 | `runtime-dir` | job-scoped `/tmp/kache-<hash>` in Actions (`runner.temp` on Windows) | Override sockets, locks, logs, events, and build-session state. Every Actions job is isolated, even when `cache-dir` is persistent. The default is short on purpose: a Unix socket path holds at most 103 bytes on macOS, and a path under `runner.temp` that includes the job name can exceed it on self-hosted runners. An action-derived directory is created `0700` and removed by the post step; one you set is left alone. |
 | `save-cache` | `true` | Save cache changes after the build. Set to `false` for restore-only jobs; with S3 this also disables remote uploads. |
+| `cache-incremental-seeds` | `false` | Keep kache's incremental seeds (`incremental-seeds/`) in the GitHub Actions cache. They can reach 8 GiB and help only runners that build at the same path, so the cache leaves them out by default. |
 | `cache-key-prefix` | `kache` | Prefix for the GitHub Actions cache key |
 | `sync` | `false` | Pull the **entire** remote cache on setup (slow; prefer `warm`). S3 only. |
 | `warm` | `true` | Auto-prefetch expensive artifacts from the build manifest on daemon startup. S3 only. |
@@ -233,7 +234,7 @@ Both make the daemon's warm prefetch *selective* (pull the expensive artifacts, 
 **Post step** (runs after your build, even on failure):
 1. Saves the cache unless `save-cache: false`:
    - **S3** — records the build manifest with `kache save-manifest` (so the next run knows what to warm), uploading per-dependency shards too when `namespace` is set, then pushes with `kache sync --push`.
-   - **GitHub** — saves the local store via `@actions/cache`.
+   - **GitHub** — saves the local store via `@actions/cache`, without kache's incremental seeds unless `cache-incremental-seeds: true`.
 2. Generates the report with `kache report --format github --since 24h` and posts/updates a sticky PR comment from it (hit rate plus a cache-miss breakdown)
 3. Writes that same report as the job summary unless `job-summary: false`
 
