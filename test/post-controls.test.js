@@ -67,6 +67,58 @@ test("the post action removes a runtime directory it created", () => {
   }
 });
 
+test(
+  "the post action stops the job's daemon once, before the GitHub cache save",
+  { skip: process.platform === "win32" },
+  () => {
+    // kunobi-ninja/kache-action#45: a daemon the build started kept writing
+    // to the store while tar packed it, and Windows tar refused the save.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kache-post-"));
+    const bin = path.join(dir, "bin");
+    const calls = path.join(dir, "calls.log");
+    const runtime = path.join(dir, "runtime");
+    fs.mkdirSync(bin);
+    fs.mkdirSync(runtime);
+    fs.mkdirSync(path.join(dir, "store"));
+    fs.writeFileSync(
+      path.join(bin, "kache"),
+      `#!/bin/sh\necho "$*" >> "${calls}"\n`,
+      { mode: 0o755 },
+    );
+
+    try {
+      const result = spawnSync(process.execPath, [DIST_SAVE], {
+        encoding: "utf8",
+        timeout: 30_000,
+        env: {
+          ...process.env,
+          PATH: `${bin}${path.delimiter}${process.env.PATH}`,
+          KACHE_CACHE_DIR: dir,
+          KACHE_RUNTIME_DIR: runtime,
+          "STATE_runtime-dir-owned": runtime,
+          "STATE_s3-configured": "false",
+          "STATE_gh-cache": "true",
+          "INPUT_PR-COMMENT": "false",
+          "INPUT_JOB-SUMMARY": "false",
+        },
+      });
+
+      assert.equal(result.status, 0, result.stderr);
+      const stop = result.stdout.indexOf("Stopping job-scoped kache daemon");
+      const save = result.stdout.indexOf("Saving cache to GitHub Actions cache");
+      assert.ok(stop >= 0 && save > stop, result.stdout);
+      const stops = fs
+        .readFileSync(calls, "utf8")
+        .split("\n")
+        .filter((line) => line === "daemon stop");
+      assert.equal(stops.length, 1);
+      assert.equal(fs.existsSync(runtime), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 test("the post action leaves a caller's runtime directory alone", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kache-post-"));
   const runtime = path.join(dir, "runtime");
