@@ -121170,7 +121170,22 @@ const {
 } = __nccwpck_require__(95804);
 
 async function run() {
-  const stopDaemon = core.getState("stop-daemon") === "true";
+  // A runtime directory the action created lives outside RUNNER_TEMP, so
+  // nothing else removes it, and any daemon holding its sockets belongs to
+  // this job.
+  const ownedRuntimeDir = core.getState("runtime-dir-owned");
+  let jobDaemon =
+    core.getState("stop-daemon") === "true" || Boolean(ownedRuntimeDir);
+  const stopJobDaemon = async () => {
+    if (!jobDaemon) return;
+    jobDaemon = false;
+    try {
+      core.info("Stopping job-scoped kache daemon...");
+      await runKache(["daemon", "stop"]);
+    } catch (error) {
+      core.warning(`Failed to stop job-scoped kache daemon: ${error.message}`);
+    }
+  };
   try {
     // Skip post step if [no-cache] was detected during setup
     if (core.getState("no-cache") === "true") {
@@ -121201,6 +121216,9 @@ async function run() {
       core.info("Pushing cache to S3...");
       await runKache(["sync", "--push"]);
     } else if (ghCache) {
+      // A compile can start the daemon, which keeps writing to the store.
+      // tar on Windows fails a save whose files change while it reads them.
+      await stopJobDaemon();
       core.info("Saving cache to GitHub Actions cache...");
       await saveCache(core.getState("gh-cache-restored-key"));
     }
@@ -121311,17 +121329,7 @@ async function run() {
     // Post step should not fail the build
     core.warning(`kache post step failed: ${error.message}`);
   } finally {
-    // A runtime directory the action created lives outside RUNNER_TEMP, so
-    // nothing else removes it. Stop whatever daemon holds its sockets first.
-    const ownedRuntimeDir = core.getState("runtime-dir-owned");
-    if (stopDaemon || ownedRuntimeDir) {
-      try {
-        core.info("Stopping job-scoped kache daemon...");
-        await runKache(["daemon", "stop"]);
-      } catch (error) {
-        core.warning(`Failed to stop job-scoped kache daemon: ${error.message}`);
-      }
-    }
+    await stopJobDaemon();
     if (ownedRuntimeDir) {
       try {
         fs.rmSync(ownedRuntimeDir, { recursive: true, force: true });

@@ -234,7 +234,7 @@ Both make the daemon's warm prefetch *selective* (pull the expensive artifacts, 
 **Post step** (runs after your build, even on failure):
 1. Saves the cache unless `save-cache: false`:
    - **S3** — records the build manifest with `kache save-manifest` (so the next run knows what to warm), uploading per-dependency shards too when `namespace` is set, then pushes with `kache sync --push`.
-   - **GitHub** — saves the local store via `@actions/cache`, without kache's incremental seeds unless `cache-incremental-seeds: true`.
+   - **GitHub** — saves the local store via `@actions/cache`, without kache's incremental seeds unless `cache-incremental-seeds: true`. It first stops the job's daemon, so nothing writes to the store while it is packed.
 2. Generates the report with `kache report --format github --since 24h` and posts/updates a sticky PR comment from it (hit rate plus a cache-miss breakdown)
 3. Writes that same report as the job summary unless `job-summary: false`
 
