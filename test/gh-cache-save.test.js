@@ -47,3 +47,29 @@ test("saveCache uploads nothing after an exact restore and saves otherwise", asy
   await utils.saveCache(undefined);
   assert.deepEqual(saved, [key, key]);
 });
+
+// The real path resolution @actions/cache runs before tar: an exclusion only
+// drops a path the list names, so the cache lists the kache directory's
+// entries and leaves out incremental-seeds/.
+test("the GitHub cache leaves out incremental seeds unless asked to keep them", async () => {
+  const { resolvePaths } = require("@actions/cache/lib/internal/cacheUtils");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kache-paths-"));
+  created.push(dir);
+  fs.mkdirSync(path.join(dir, "store", "ab"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "store", "ab", "blob"), "x");
+  fs.writeFileSync(path.join(dir, "index.db"), "x");
+  fs.writeFileSync(path.join(dir, ".kache-layout"), "x");
+  fs.mkdirSync(path.join(dir, "incremental-seeds", "locks"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "incremental-seeds", "locks", "aa.lock"), "");
+  const workspace = process.env.GITHUB_WORKSPACE;
+  process.env.GITHUB_WORKSPACE = dir;
+  try {
+    const names = async (keepSeeds) =>
+      (await resolvePaths(utils.ghCachePaths(dir, keepSeeds))).map((p) => p.replace(/\\/g, "/")).sort();
+    assert.deepEqual(await names(false), [".kache-layout", "index.db", "store"]);
+    assert.deepEqual(await names(true), ["."]);
+  } finally {
+    if (workspace === undefined) delete process.env.GITHUB_WORKSPACE;
+    else process.env.GITHUB_WORKSPACE = workspace;
+  }
+});

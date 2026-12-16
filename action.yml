@@ -52,6 +52,10 @@ inputs:
     description: "Save cache changes after the build. Set false for restore-only jobs. With S3, this also disables remote uploads."
     required: false
     default: "true"
+  cache-incremental-seeds:
+    description: "Keep kache's incremental seeds (incremental-seeds/) in the GitHub Actions cache. They can reach 8 GiB and help only runners that build at the same path, so they are left out by default."
+    required: false
+    default: "false"
   cache-key-prefix:
     description: "Custom prefix for GitHub Actions cache key"
     required: false

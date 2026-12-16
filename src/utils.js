@@ -668,13 +668,36 @@ async function findOldCcLockfiles(workspace = process.cwd()) {
   return found;
 }
 
+/** Where kache keeps incremental sessions to seed later compiles from. */
+const SEED_STORE_DIR = "incremental-seeds";
+
+/** The paths the GitHub Actions cache holds: the kache directory's entries,
+ *  without the incremental seeds unless `keepSeeds`. Seeds can reach 8 GiB
+ *  and help only a runner that builds at the same path. Restore and save must
+ *  pass the same list, because @actions/cache derives the entry's version from
+ *  it. The entries are listed one by one, since an exclusion only removes a
+ *  path the list names. */
+function ghCachePaths(cacheDir, keepSeeds) {
+  if (keepSeeds) return [cacheDir];
+  return [path.join(cacheDir, "*"), `!${path.join(cacheDir, SEED_STORE_DIR)}`];
+}
+
+/** Whether the GitHub Actions cache keeps incremental seeds. */
+function keepsIncrementalSeeds() {
+  return core.getInput("cache-incremental-seeds") === "true";
+}
+
 /** Restore kache directory from GitHub Actions cache. Returns cache hit key or undefined. */
 async function restoreCache() {
   const cacheDir = getCacheDir();
   const { key, restoreKeys } = await buildCacheKey();
   core.info(`GitHub cache key: ${key}`);
   try {
-    const hitKey = await cache.restoreCache([cacheDir], key, restoreKeys);
+    const hitKey = await cache.restoreCache(
+      ghCachePaths(cacheDir, keepsIncrementalSeeds()),
+      key,
+      restoreKeys,
+    );
     if (hitKey) {
       core.info(`GitHub cache restored from key: ${hitKey}`);
     } else {
@@ -709,7 +732,7 @@ async function saveCache(restoredKey) {
     return;
   }
   try {
-    await cache.saveCache([cacheDir], key);
+    await cache.saveCache(ghCachePaths(cacheDir, keepsIncrementalSeeds()), key);
     core.info(`GitHub cache saved with key: ${key}`);
   } catch (err) {
     // Cache already exists for this key — not an error
@@ -1135,6 +1158,7 @@ module.exports = {
   findOldCcLockfiles,
   restoreCache,
   ghCacheSaveIsRedundant,
+  ghCachePaths,
   saveCache,
   clearEventLog,
   clearTransferLog,
