@@ -112,20 +112,31 @@ jobs:
 
 GitHub Actions cache has a 10 GB limit per repo. For larger projects or shared caches across repos, use S3.
 
-A GitHub Actions cache entry is immutable, and this backend keys the stored snapshot by the
-kache version, operating system, architecture, and `Cargo.lock` hash. Without a salt, that
-entry is frozen at the first run after a lockfile or kache update: later runs restore it,
-find that the key is already taken, and publish nothing, so every new commit recompiles
-what it could have reused. Set `cache-key-salt` (for example to `${{ github.sha }}`) to write
-a fresh entry per commit while the prefix restore key still restores the newest match:
+### Refresh the GitHub cache
+
+GitHub never updates a cache entry once it is saved. By default the key changes only with
+the kache version, platform or `Cargo.lock`, so crates compiled after the first save are not
+added until one of those changes. Set `cache-key-salt` to save a new entry for each commit:
 
 ```yaml
 - uses: kunobi-ninja/kache-action@v1
   with:
+    cache-key-prefix: ci-test
     cache-key-salt: ${{ github.sha }}
-    # Keep untrusted jobs restore-only so they never claim a key they cannot refresh.
-    save-cache: ${{ github.ref == 'refs/heads/main' }}
+    save-cache: ${{ github.event_name == 'push' && github.ref_name == github.event.repository.default_branch }}
 ```
+
+A new commit restores the newest entry with the same `Cargo.lock`, then the newest one with
+any lockfile. GitHub looks in the current branch first and in the default branch next.
+
+- Use a different `cache-key-prefix` for each job, and include the matrix values that change
+  the build. Jobs that share a prefix compute the same key, and only the first to finish saves.
+- Save only from trusted runs, such as pushes to the default branch. Other runs still restore.
+- Each entry holds the whole kache store. GitHub allows 10 GB per repository by default and
+  evicts the least recently used entries beyond that, including caches from other actions.
+  Set `max-size` to keep the store small.
+- Running the same commit again restores its entry and does not save, even if the first run
+  failed partway. Add `${{ github.run_attempt }}` to the salt to save each attempt.
 
 ### Restore without saving
 
@@ -213,7 +224,7 @@ keeping ordinary S3/v3 behavior. Trust-policy violations still fail closed.
 | `save-cache` | `true` | Save cache changes after the build. Set to `false` for restore-only jobs; with S3 this also disables remote uploads. |
 | `cache-incremental-seeds` | `false` | Keep kache's incremental seeds (`incremental-seeds/`) in the GitHub Actions cache. They can reach 8 GiB and help only runners that build at the same path, so the cache leaves them out by default. |
 | `cache-key-prefix` | `kache` | Prefix for the GitHub Actions cache key |
-| `cache-key-salt` | — | Appended to the exact cache key only (for example `${{ github.sha }}`), so every run writes a fresh immutable entry while restore matching stays prefix-only. See [Cache backends](#cache-backends). |
+| `cache-key-salt` | — | Text added to the end of the GitHub Actions cache key, for example `${{ github.sha }}` to save a new entry per commit. Characters other than letters, digits, `.`, `_` and `-` become `-`. See [Refresh the GitHub cache](#refresh-the-github-cache). |
 | `sync` | `false` | Pull the **entire** remote cache on setup (slow; prefer `warm`). S3 only. |
 | `warm` | `true` | Auto-prefetch expensive artifacts from the build manifest on daemon startup. S3 only. |
 | `manifest-key` | — | Manifest key for scoping builds (default: target triple). Use different keys for clippy/test/release builds that share one S3 bucket. |
