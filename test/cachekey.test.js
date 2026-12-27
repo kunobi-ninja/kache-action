@@ -66,26 +66,38 @@ test("buildCacheKey defaults the prefix to 'kache' and version to 'unknown'", as
 
 // A GitHub Actions cache entry is immutable: without a salt the store freezes at the
 // first run after a lockfile or kache update and later runs cannot publish what they
-// compiled. The salt must change the exact key while the restore key stays prefix-only,
-// so a fresh entry is written and the newest one is still restored.
-test("buildCacheKey appends cache-key-salt to the key and keeps the prefix restore key", async () => {
+// compiled. The salt must change the exact key only, and a restore must prefer an entry
+// built from the same Cargo.lock over a newer one built from another.
+test("buildCacheKey appends cache-key-salt and restores the same lockfile first", async () => {
   process.env["INPUT_CACHE-KEY-PREFIX"] = "myprefix";
   process.env["INPUT_CACHE-KEY-SALT"] = "abcdef0123456789";
   process.env.KACHE_VERSION = "v1.2.3";
 
-  const { key, restoreKeys } = await utils.buildCacheKey(workspaceWith({ "Cargo.lock": "lock-A" }));
+  const ws = workspaceWith({ "Cargo.lock": "lock-A" });
+  const { key, restoreKeys } = await utils.buildCacheKey(ws);
 
   assert.match(key, new RegExp(`^myprefix-v1\\.2\\.3-${PLATFORM}-[0-9a-f]{16}-abcdef0123456789$`));
-  assert.deepEqual(restoreKeys, [`myprefix-v1.2.3-${PLATFORM}-`]);
-  assert.ok(key.startsWith(restoreKeys[0]));
+  // The first restore key is the unsalted key: it matches that entry and any
+  // entry with the same lockfile and another salt.
+  delete process.env["INPUT_CACHE-KEY-SALT"];
+  const unsalted = await utils.buildCacheKey(ws);
+  assert.deepEqual(restoreKeys, [unsalted.key, `myprefix-v1.2.3-${PLATFORM}-`]);
 });
 
-test("buildCacheKey changes with the salt and strips key separators from it", async () => {
+test("a blank cache-key-salt behaves as if it were unset", async () => {
+  process.env.KACHE_VERSION = "v1";
+  const ws = workspaceWith({ "Cargo.lock": "SAME" });
+  const unset = await utils.buildCacheKey(ws);
+  process.env["INPUT_CACHE-KEY-SALT"] = "  \t ";
+  assert.deepEqual(await utils.buildCacheKey(ws), unset);
+});
+
+test("buildCacheKey changes with the salt and replaces characters GitHub rejects", async () => {
   process.env.KACHE_VERSION = "v1";
   const ws = workspaceWith({ "Cargo.lock": "SAME" });
 
   const unsalted = await utils.buildCacheKey(ws);
-  process.env["INPUT_CACHE-KEY-SALT"] = "run/1 2";
+  process.env["INPUT_CACHE-KEY-SALT"] = "run,1 2";
   const salted = await utils.buildCacheKey(ws);
   process.env["INPUT_CACHE-KEY-SALT"] = "run/1-3";
   const other = await utils.buildCacheKey(ws);
