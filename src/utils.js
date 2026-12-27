@@ -594,6 +594,12 @@ function hasUnsafeEnvOnlyDaemonVersion(version) {
   return /^v?0\.15\.0$/.test((version || "").trim());
 }
 
+/** The `cache-key-salt` input, or "" when unset. GitHub rejects commas in a
+ *  key, so anything outside a small safe set becomes a dash. */
+function cacheKeySalt() {
+  return core.getInput("cache-key-salt").trim().replace(/[^A-Za-z0-9._-]/g, "-");
+}
+
 /** Build a GitHub Actions cache key from Cargo.lock files and kache version.
  *  Including the kache version ensures that binary upgrades (which may change
  *  cache key computation) invalidate stale caches. GH Actions cache is immutable
@@ -602,18 +608,14 @@ function hasUnsafeEnvOnlyDaemonVersion(version) {
  *  `cache-key-salt` is appended to the exact key only. Without it the entry a key
  *  describes is frozen at the first run after a lockfile or kache update, so later
  *  runs cannot publish the artifacts they compiled; a salt such as
- *  `${{ github.sha }}` makes every run write a fresh entry and lets the store keep
- *  up with the branch. `restoreKeys` stays prefix-only, so the newest matching
- *  entry is still restored. */
+ *  `${{ github.sha }}` writes a fresh entry per commit. With a salt, `restoreKeys`
+ *  first matches entries with the same Cargo.lock hash, whatever their salt, then
+ *  any lockfile. */
 async function buildCacheKey(workspace = process.cwd()) {
   const prefix = core.getInput("cache-key-prefix") || "kache";
   const platform = `${os.platform()}-${os.arch()}`;
   const kacheVersion = process.env.KACHE_VERSION || "unknown";
-  // The cache service stores keys verbatim; keep the salt to characters that cannot
-  // be confused with the key separators.
-  const salt = (core.getInput("cache-key-salt") || "")
-    .trim()
-    .replace(/[^A-Za-z0-9._-]/g, "-");
+  const salt = cacheKeySalt();
 
   // Hash all Cargo.lock files in the workspace. @actions/glob expects
   // forward-slash patterns, so normalize Windows backslashes.
@@ -630,9 +632,11 @@ async function buildCacheKey(workspace = process.cwd()) {
     lockHash = hasher.digest("hex").slice(0, 16);
   }
 
-  const key = `${prefix}-${kacheVersion}-${platform}-${lockHash}${salt ? `-${salt}` : ""}`;
-  const restoreKeys = [`${prefix}-${kacheVersion}-${platform}-`];
-  return { key, restoreKeys };
+  const base = `${prefix}-${kacheVersion}-${platform}-`;
+  const lockKey = `${base}${lockHash}`;
+  if (!salt) return { key: lockKey, restoreKeys: [base] };
+  // No trailing dash, so this also matches the entry saved without a salt.
+  return { key: `${lockKey}-${salt}`, restoreKeys: [lockKey, base] };
 }
 
 /** The first cc release that wraps C compiles with kache through
