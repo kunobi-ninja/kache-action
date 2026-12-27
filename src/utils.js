@@ -752,8 +752,13 @@ async function saveCache(restoredKey, setupKey) {
     return;
   }
   try {
-    await cache.saveCache(ghCachePaths(cacheDir, keepsIncrementalSeeds()), key);
-    core.info(`GitHub cache saved with key: ${key}`);
+    const id = await cache.saveCache(ghCachePaths(cacheDir, keepsIncrementalSeeds()), key);
+    // @actions/cache logs most failures itself and returns -1 instead of throwing.
+    if (id === -1) {
+      core.info(`GitHub cache not saved with key: ${key} (reason above)`);
+    } else {
+      core.info(`GitHub cache saved with key: ${key}`);
+    }
   } catch (err) {
     // Cache already exists for this key — not an error
     if (err.message?.includes("already exists")) {

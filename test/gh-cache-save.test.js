@@ -13,12 +13,14 @@ const utils = require("../src/utils");
 const originalSaveCache = cache.saveCache;
 const originalRestoreCache = cache.restoreCache;
 const originalSaveState = core.saveState;
+const originalInfo = core.info;
 const created = [];
 
 afterEach(() => {
   cache.saveCache = originalSaveCache;
   cache.restoreCache = originalRestoreCache;
   core.saveState = originalSaveState;
+  core.info = originalInfo;
   delete process.env["INPUT_CACHE-KEY-SALT"];
   delete process.env.KACHE_EFFECTIVE_CACHE_DIR;
   while (created.length) fs.rmSync(created.pop(), { recursive: true, force: true });
@@ -82,6 +84,23 @@ test("a salted key is recorded at setup and used by the save", async () => {
 
   await utils.saveCache(setupKey, setupKey);
   assert.deepEqual(saved, [setupKey], "a rerun that restored this key must not save again");
+});
+
+test("a save that @actions/cache reports as failed is not logged as saved", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kache-save-"));
+  created.push(dir);
+  process.env.KACHE_EFFECTIVE_CACHE_DIR = dir;
+  const lines = [];
+  core.info = (line) => lines.push(line);
+
+  cache.saveCache = async () => -1;
+  await utils.saveCache(undefined, "the-key");
+  assert.deepEqual(lines, ["GitHub cache not saved with key: the-key (reason above)"]);
+
+  lines.length = 0;
+  cache.saveCache = async () => 7;
+  await utils.saveCache(undefined, "the-key");
+  assert.deepEqual(lines, ["GitHub cache saved with key: the-key"]);
 });
 
 // The real path resolution @actions/cache runs before tar: an exclusion only
