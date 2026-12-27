@@ -64,7 +64,10 @@ async function run() {
       // tar on Windows fails a save whose files change while it reads them.
       await stopJobDaemon();
       core.info("Saving cache to GitHub Actions cache...");
-      await saveCache(core.getState("gh-cache-restored-key"));
+      await saveCache(
+        core.getState("gh-cache-restored-key"),
+        core.getState("gh-cache-key"),
+      );
     }
 
     // Get report markdown directly from kache (kache owns all rendering)

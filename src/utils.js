@@ -708,6 +708,9 @@ async function restoreCache() {
   const cacheDir = getCacheDir();
   const { key, restoreKeys } = await buildCacheKey();
   core.info(`GitHub cache key: ${key}`);
+  // A build can change Cargo.lock, so the post step must not compute the salted
+  // key again. Unsalted keys are recomputed, which is how those entries refresh.
+  if (cacheKeySalt()) core.saveState("gh-cache-key", key);
   try {
     const hitKey = await cache.restoreCache(
       ghCachePaths(cacheDir, keepsIncrementalSeeds()),
@@ -735,14 +738,15 @@ function ghCacheSaveIsRedundant(restoredKey, key) {
 }
 
 /** Save kache directory to GitHub Actions cache. `restoredKey` is the key the
- *  setup step restored from, if any. */
-async function saveCache(restoredKey) {
+ *  setup step restored from, if any. `setupKey` is the key it computed, when it
+ *  recorded one. */
+async function saveCache(restoredKey, setupKey) {
   const cacheDir = getCacheDir();
   if (!fs.existsSync(cacheDir)) {
     core.info("No kache cache directory to save");
     return;
   }
-  const { key } = await buildCacheKey();
+  const key = setupKey || (await buildCacheKey()).key;
   if (ghCacheSaveIsRedundant(restoredKey, key)) {
     core.info(`GitHub cache already holds key ${key}; skipping save`);
     return;
